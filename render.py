@@ -1,13 +1,14 @@
-"""Rebuild the 6 December 2026 front page from a table of shapes.
+"""Rebuild the 6 December 2026 front page from a fractional shape table.
 
-This file is the build-time companion to ``main.py``. Where the first
-build drew the page with one call per brush stroke, this version
-describes the whole composition as data — lists of shape tuples such
-as ``("rect", box, colour)`` — and a small engine walks those lists
-and paints them. Same picture in spirit, wholly different code: the
-masthead, the wide Gulf lead, the three story cards, the dark ticker
-and the footer are all tables now, and the engine is the only place
-that ever touches Pillow.
+This file is the build-time companion to ``main.py``, and it is the
+third shape the drawing code has taken. The first build drew with one
+call per brush stroke; the second listed shapes as pixel tuples. This
+version goes one step further: every scene is a table of shapes in
+fractions of its own box — ``(0, 0, 1, 0.5)`` means the top half of
+whatever box the scene is given — and the engine resolves those
+fractions against the box at paint time. The masthead, the wide Gulf
+lead, the three story cards, the dark ticker and the footer are all
+described this way, and nothing but the engine ever touches Pillow.
 
 The picture itself stays frozen in ``entry.png``: this script draws
 its own reconstruction to a scratch path and compares the bytes with
@@ -54,11 +55,12 @@ PAINT = {
     "road": "#29272D",
     "sand": "#C59F69",
     "dune": "#936D43",
+    "ridge": "#A98155",
     "stone": "#C5C1B5",
     "slate": "#797569",
     "star": "#D9DCEA",
     "boat": "#C9CDD3",
-    "sunlit": "#E9CDA0",
+    "sunlit": "#E9CD9F",
 }  # end of the palette
 
 FONT_ROOT = "/usr/share/fonts"
@@ -69,23 +71,23 @@ FONT_WANTS = {
     "plain": (("sans",), ("bold",)),
 }  # end of the font wants
 
-LEAD_HEADLINE = "Jet down over Hormuz as the Gulf war widens"
+LEAD_HEADLINE = "A jet is down over Hormuz as the Gulf war widens"
 LEAD_DECK = (
-    "An F-16 is lost near the strait and the pilot is picked up by a "
-    "drone boat off Oman. Iran blames friendly fire; five tankers "
-    "burn and a missile aimed at Riyadh is downed."
+    "The F-16 is lost near the strait; a drone boat off Oman picks "
+    "the pilot up. Iran blames friendly fire, five tankers are "
+    "burning and a missile bound for Riyadh is downed."
 )
 TICKER_ITEMS = [
-    "Waltz named press secretary",
-    "France halves Russian visas",
-    "600,000 Russian troops killed, UK says",
-    "Lula lesion removed",
-    "Man Utd end winless run",
-    "Gaza camps flood",
+    "Waltz becomes press secretary",
+    "France to cut Russian visas by half",
+    "UK spy chief: 600,000 Russian troops killed",
+    "Lula has lesion removed",
+    "Man Utd's winless run ends",
+    "Floods hit Gaza camps",
 ]
 FOOTER_LINE = (
-    "THE WORLD  ·  SUNDAY 6 DECEMBER 2026  ·  Hormuz  ·  Fujian  ·  "
-    "Fort Hood  ·  Reko Diq  ·  Riyadh"
+    "THE WORLD  ·  SUNDAY 6 DECEMBER 2026  ·  HORMUZ  ·  FUJIAN  ·  "
+    "FORT HOOD  ·  REKO DIQ  ·  RIYADH"
 )
 
 
@@ -158,6 +160,19 @@ class Canvas:
     def ink(self, name):
         return hex_to_rgb(PAINT[name])
 
+    def _box(self, box, spec):
+        """Resolve a fractional box *spec* against pixel *box*."""
+        x0, y0, x1, y1 = box
+        w, h = x1 - x0, y1 - y0
+        a, b, c, d = spec
+        return (x0 + a * w, y0 + b * h, x0 + c * w, y0 + d * h)
+
+    def _pt(self, box, spec):
+        """Resolve a fractional point *spec* against pixel *box*."""
+        x0, y0, x1, y1 = box
+        w, h = x1 - x0, y1 - y0
+        return (x0 + spec[0] * w, y0 + spec[1] * h)
+
     def flame(self, cx, cy, scale):
         """A small flame: three stacked ellipses, pale core on top."""
         for dy, rx, ry, colour in (
@@ -171,30 +186,37 @@ class Canvas:
             self.d.ellipse([left, upper, right, lower],
                            fill=self.ink(colour))
 
-    def run(self, ops):
-        """Paint every shape tuple in *ops* onto the sheet."""
+    def run(self, box, ops):
+        """Paint every fractional shape in *ops* inside pixel *box*."""
         for op in ops:
             kind = op[0]
             if kind == "rect":
-                self.d.rectangle(op[1], fill=self.ink(op[2]))
+                self.d.rectangle(self._box(box, op[1]),
+                                 fill=self.ink(op[2]))
             elif kind == "poly":
-                self.d.polygon(op[1], fill=self.ink(op[2]))
+                pts = [self._pt(box, p) for p in op[1]]
+                self.d.polygon(pts, fill=self.ink(op[2]))
             elif kind == "ellipse":
-                self.d.ellipse(op[1], fill=self.ink(op[2]))
+                self.d.ellipse(self._box(box, op[1]),
+                               fill=self.ink(op[2]))
             elif kind == "oellipse":
-                self.d.ellipse(op[1], outline=self.ink(op[2]),
-                               width=op[3])
+                self.d.ellipse(self._box(box, op[1]),
+                               outline=self.ink(op[2]), width=op[3])
             elif kind == "line":
-                self.d.line(op[1], fill=self.ink(op[2]), width=op[3])
+                ends = [self._pt(box, op[1][0]),
+                        self._pt(box, op[1][1])]
+                self.d.line(ends, fill=self.ink(op[2]), width=op[3])
             elif kind == "pie":
-                self.d.pieslice(op[1], op[2], op[3],
+                self.d.pieslice(self._box(box, op[1]), op[2], op[3],
                                 fill=self.ink(op[4]))
+            elif kind == "dot":
+                cx, cy = self._pt(box, op[1])
+                r = op[2]
+                self.d.ellipse([cx - r, cy - r, cx + r, cy + r],
+                               fill=self.ink(op[3]))
             elif kind == "flame":
-                self.flame(op[1], op[2], op[3])
-            elif kind == "text":
-                self.d.text(op[1], op[2],
-                            font=self.fonts.get(op[3], op[4]),
-                            fill=self.ink(op[5]))
+                cx, cy = self._pt(box, op[1])
+                self.flame(cx, cy, op[2])
             else:
                 raise ValueError("unknown shape %r" % (kind,))
 
@@ -225,66 +247,53 @@ class Canvas:
 def masthead(cv):
     cv.center(18, "THE WORLD", "headline", 76, "body")
     cv.rule(116)
-    cv.center(128, "SUNDAY  ·  6 DECEMBER 2026", "label", 30, "crimson")
+    cv.center(128, "SUNDAY, 6 DECEMBER 2026", "label", 30, "crimson")
     cv.rule(172)
-    cv.center(182, "One day's world news, in one image",
+    cv.center(182, "The whole world's day, in a single image",
               "plain", 19, "soft")
 
 
-def hormuz_ops(box):
+STAR_SPOTS = (
+    (0.05, 0.08), (0.14, 0.05), (0.23, 0.10), (0.31, 0.06),
+    (0.40, 0.09), (0.48, 0.05), (0.57, 0.10), (0.65, 0.06),
+    (0.74, 0.09), (0.83, 0.05),
+)
+
+
+def hormuz_ops():
     """Shape table for the dusk strait: sun, jet, tanker, drone boat."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    horizon = y0 + h * 0.50
     ops = [
-        ("rect", (x0, y0, x1, horizon), "night"),
-        ("rect", (x0, y0 + h * 0.32, x1, horizon), "dusk"),
-        ("rect", (x0, horizon - 12, x1, horizon), "ember"),
-        ("rect", (x0, horizon, x1, y1), "sea"),
+        ("rect", (0, 0, 1, 0.50), "night"),
+        ("rect", (0, 0.32, 1, 0.50), "dusk"),
+        ("rect", (0, 0.44, 1, 0.50), "ember"),
+        ("rect", (0, 0.50, 1, 1), "sea"),
+        ("ellipse", (0.175, 0.30, 0.225, 0.63), "ember3"),
+        ("poly", ((0.705, 0.155), (0.775, 0.145), (0.795, 0.155),
+                  (0.775, 0.165), (0.705, 0.165)), "hull"),
+        ("poly", ((0.735, 0.15), (0.745, 0.12),
+                  (0.755, 0.15)), "hull"),
+        ("poly", ((0.735, 0.16), (0.745, 0.19),
+                  (0.755, 0.16)), "hull"),
+        ("poly", ((0.46, 0.62), (0.88, 0.62), (0.865, 0.78),
+                  (0.47, 0.78)), "hull"),
+        ("rect", (0.80, 0.44, 0.845, 0.62), "hull"),
+        ("rect", (0.81, 0.36, 0.84, 0.44), "hull"),
+        ("flame", (0.63, 0.52), 1.1),
+        ("ellipse", (0.60, 0.10, 0.64, 0.28), "smoke"),
+        ("ellipse", (0.615, 0.02, 0.66, 0.20), "smoke"),
+        ("ellipse", (0.63, -0.06, 0.68, 0.12), "smoke"),
+        ("poly", ((0.12, 0.88), (0.19, 0.88), (0.18, 0.95),
+                  (0.13, 0.95)), "boat"),
+        ("line", ((0.155, 0.88), (0.155, 0.78)), "boat", 3),
+        ("dot", (0.155, 0.74), 4, "ember2"),
     ]
-    sun_x, sun_y = x0 + w * 0.22, horizon - 6
-    ops.append(("ellipse", (sun_x - 24, sun_y - 24,
-                            sun_x + 24, sun_y + 24), "ember3"))
-    for i in range(10):
-        px = x0 + (i * 97) % int(w - 20) + 10
-        py = y0 + (i * 23) % int(h * 0.22) + 8
+    for i, spot in enumerate(STAR_SPOTS):
         if i % 4:
-            ops.append(("ellipse", (px - 2, py - 2, px + 2, py + 2),
-                        "star"))
-    jx, jy = x0 + w * 0.72, y0 + h * 0.18
-    ops += [
-        ("poly", ((jx - 32, jy), (jx + 28, jy - 4), (jx + 42, jy),
-                  (jx + 28, jy + 5), (jx - 32, jy + 4)), "hull"),
-        ("poly", ((jx - 6, jy - 3), (jx + 6, jy - 15),
-                  (jx + 12, jy - 3)), "hull"),
-        ("poly", ((jx - 6, jy + 3), (jx + 4, jy + 13),
-                  (jx + 10, jy + 3)), "hull"),
-    ]
-    tx0, tx1 = x0 + w * 0.46, x0 + w * 0.88
-    deck = horizon + h * 0.12
-    ops += [
-        ("poly", ((tx0, deck), (tx1, deck), (tx1 - 12, deck + 24),
-                  (tx0 + 8, deck + 24)), "hull"),
-        ("rect", (tx1 - 74, deck - 24, tx1 - 32, deck), "hull"),
-        ("rect", (tx1 - 66, deck - 36, tx1 - 40, deck - 24), "hull"),
-    ]
-    fx = (tx0 + tx1) / 2 - 24
-    ops.append(("flame", fx, deck - 24, 1.1))
-    for i, r in enumerate((14, 19, 24)):
-        ops.append(("ellipse", (fx - r + i * 5, deck - 74 - i * 20,
-                                fx + r + i * 5, deck - 44 - i * 20),
-                    "smoke"))
-    bx, by = x0 + w * 0.12, y1 - 24
-    ops += [
-        ("poly", ((bx, by), (bx + 60, by), (bx + 52, by + 12),
-                  (bx + 8, by + 12)), "boat"),
-        ("line", ((bx + 30, by), (bx + 30, by - 16)), "boat", 3),
-        ("ellipse", (bx + 26, by - 22, bx + 34, by - 14), "ember2"),
-    ]
-    for i in range(4):
-        wy = horizon + 14 + i * 15
-        ops.append(("line", ((x0 + 12 + (i % 2) * 28, wy),
-                             (x1 - 12 - (i % 2) * 28, wy)), "foam", 2))
+            ops.append(("dot", spot, 2, "star"))
+    for i, wy in enumerate((0.60, 0.70, 0.80, 0.90)):
+        shift = 0.03 if i % 2 else 0.0
+        ops.append(("line", ((0.02 + shift, wy),
+                             (0.98 - shift, wy)), "foam", 2))
     return ops
 
 
@@ -292,10 +301,10 @@ def lead(cv):
     top, scene_h = 226, 146
     cv.d.rectangle([EDGE, top, SIDE - EDGE, 546],
                    outline=cv.ink("edge"), width=2)
-    cv.run(hormuz_ops((EDGE + 2, top + 2, SIDE - EDGE - 2,
-                       top + scene_h)))
+    cv.run((EDGE + 2, top + 2, SIDE - EDGE - 2, top + scene_h),
+           hormuz_ops())
     y = top + scene_h + 14
-    cv.d.text((EDGE + 14, y), "THE GULF  ·  LEAD STORY",
+    cv.d.text((EDGE + 14, y), "LEAD STORY — THE GULF",
               font=cv.fonts.get("label", 20), fill=cv.ink("crimson"))
     y += 28
     y = cv.para(EDGE + 14, y, LEAD_HEADLINE, "headline", 34,
@@ -304,88 +313,62 @@ def lead(cv):
             "soft", INNER - 28, 25)
 
 
-def tunnel_ops(box):
+def tunnel_ops():
     """Shape table for a road tunnel mouth at night, fire inside."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    cx = (x0 + x1) / 2
     ops = [
-        ("rect", (x0, y0, x1, y1), "tunnel"),
-        ("pie", (cx - w * 0.32, y0 + h * 0.12, cx + w * 0.32, y1 - 4),
-         180, 360, "wall"),
-        ("pie", (cx - w * 0.25, y0 + h * 0.22, cx + w * 0.25, y1 - 4),
-         180, 360, "deep"),
-        ("flame", cx, y1 - h * 0.40, 0.85),
-        ("poly", ((cx - w * 0.28, y1), (cx + w * 0.28, y1),
-                  (cx + w * 0.09, y1 - h * 0.32),
-                  (cx - w * 0.09, y1 - h * 0.32)), "road"),
+        ("rect", (0, 0, 1, 1), "tunnel"),
+        ("pie", (0.18, 0.10, 0.82, 0.98), 180, 360, "wall"),
+        ("pie", (0.25, 0.20, 0.75, 0.98), 180, 360, "deep"),
+        ("flame", (0.50, 0.58), 0.85),
+        ("poly", ((0.22, 1), (0.78, 1), (0.59, 0.66),
+                  (0.41, 0.66)), "road"),
     ]
-    for i in range(3):
-        yy = y1 - 8 - i * 11
-        ops.append(("line", ((cx - 2, yy), (cx + 2, yy)), "gold", 3))
+    for yy in (0.92, 0.80, 0.68):
+        ops.append(("line", ((0.49, yy), (0.51, yy)), "gold", 3))
     return ops
 
 
-def court_ops(box):
+def court_ops():
     """Shape table for a courthouse facade, flag lowered halfway."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    base = y0 + h * 0.84
     ops = [
-        ("rect", (x0, y0, x1, y1), "stone"),
-        ("poly", ((x0 + 8, y0 + 20), (x1 - 8, y0 + 20),
-                  ((x0 + x1) / 2, y0 + 4)), "slate"),
-        ("rect", (x0 + 8, y0 + 20, x1 - 8, y0 + 28), "slate"),
+        ("rect", (0, 0, 1, 1), "stone"),
+        ("poly", ((0.03, 0.22), (0.97, 0.22),
+                  (0.50, 0.04)), "slate"),
+        ("rect", (0.03, 0.22, 0.97, 0.30), "slate"),
     ]
-    for i in range(3):
-        cx = x0 + w * (0.25 + i * 0.25)
+    for cx in (0.25, 0.50, 0.75):
         ops += [
-            ("rect", (cx - 9, y0 + 28, cx + 9, base), "snow"),
-            ("rect", (cx - 12, base - 6, cx + 12, base), "slate"),
+            ("rect", (cx - 0.03, 0.30, cx + 0.03, 0.84), "snow"),
+            ("rect", (cx - 0.045, 0.78, cx + 0.045, 0.84), "slate"),
         ]
-    ops.append(("rect", (x0, base, x1, y1), "slate"))
-    px = x0 + w * 0.80
-    ops.append(("line", ((px, y0 + 6), (px, base)), "body", 3))
-    fw, fh = w * 0.28, h * 0.24
-    fx, fy = px - fw - 3, y0 + h * 0.32
+    ops += [
+        ("rect", (0, 0.84, 1, 1), "slate"),
+        ("line", ((0.80, 0.06), (0.80, 0.84)), "body", 3),
+    ]
     for s in range(7):
         colour = "brick" if s % 2 == 0 else "snow"
-        ops.append(("rect", (fx, fy + fh * s / 7, fx + fw,
-                            fy + fh * (s + 1) / 7), colour))
-    ops.append(("rect", (fx, fy, fx + fw * 0.40, fy + fh * 4 / 7),
+        ops.append(("rect", (0.52, 0.32 + s * 0.24 / 7, 0.80,
+                            0.32 + (s + 1) * 0.24 / 7), colour))
+    ops.append(("rect", (0.52, 0.32, 0.64, 0.32 + 0.24 * 4 / 7),
                 "navy"))
     return ops
 
 
-def mine_ops(box):
+def mine_ops():
     """Shape table for a desert mine at dusk: headframe, low sun."""
-    x0, y0, x1, y1 = box
-    w, h = x1 - x0, y1 - y0
-    hx = x0 + w * 0.32
-    top_y = y0 + h * 0.12
-    foot_y = y1 - h * 0.06
     ops = [
-        ("rect", (x0, y0, x1, y1), "sunlit"),
-        ("ellipse", (x0 + w * 0.76 - 13, y0 + h * 0.20 - 13,
-                     x0 + w * 0.76 + 13, y0 + h * 0.20 + 13),
-         "ember3"),
-        ("poly", ((x0, y1 - h * 0.32), (x0 + w * 0.28, y0 + h * 0.16),
-                  (x0 + w * 0.56, y1 - h * 0.32)), "dune"),
-        ("poly", ((x0 + w * 0.40, y1 - h * 0.32),
-                  (x0 + w * 0.70, y0 + h * 0.24),
-                  (x1, y1 - h * 0.32)), "dune"),
-        ("rect", (x0, y1 - h * 0.32, x1, y1), "sand"),
-        ("line", ((hx - 24, foot_y), (hx - 10, top_y)), "hull", 5),
-        ("line", ((hx + 24, foot_y), (hx + 10, top_y)), "hull", 5),
-        ("line", ((hx - 15, top_y), (hx + 15, top_y)), "hull", 5),
-        ("oellipse", (hx - 10, top_y - 10, hx + 10, top_y + 10),
-         "hull", 4),
-        ("line", ((hx, top_y + 10), (hx, foot_y - 16)), "hull", 3),
-        ("poly", ((x0 + w * 0.60, foot_y),
-                  (x0 + w * 0.72, foot_y - 20),
-                  (x0 + w * 0.84, foot_y)), "dune"),
-        ("rect", (x0 + w * 0.58, foot_y - 12, x0 + w * 0.68, foot_y),
-         "hull"),
+        ("rect", (0, 0, 1, 1), "sunlit"),
+        ("dot", (0.76, 0.20), 13, "ember3"),
+        ("poly", ((0, 0.66), (0.28, 0.18), (0.56, 0.66)), "dune"),
+        ("poly", ((0.40, 0.66), (0.70, 0.24), (1, 0.66)), "ridge"),
+        ("rect", (0, 0.66, 1, 1), "sand"),
+        ("line", ((0.295, 0.94), (0.315, 0.12)), "hull", 5),
+        ("line", ((0.345, 0.94), (0.325, 0.12)), "hull", 5),
+        ("line", ((0.305, 0.12), (0.335, 0.12)), "hull", 5),
+        ("oellipse", (0.295, 0.02, 0.345, 0.22), "hull", 4),
+        ("line", ((0.32, 0.22), (0.32, 0.76)), "hull", 3),
+        ("poly", ((0.60, 0.94), (0.72, 0.72), (0.84, 0.94)), "dune"),
+        ("rect", (0.58, 0.80, 0.68, 0.94), "hull"),
     ]
     return ops
 
@@ -396,19 +379,21 @@ def cards(cv):
     width = (INNER - gap * 2) // 3
     stories = (
         {"kicker": "FUJIAN, CHINA",
-         "headline": "Tunnel fire kills 26",
-         "deck": ("A truck fire traps drivers in the Jikeng Tunnel — "
-                  "the deadliest road tunnel fire yet."),
+         "headline": "26 die in tunnel fire",
+         "deck": ("A truck catches fire in the Jikeng Tunnel and "
+                  "drivers are trapped — the worst road tunnel fire "
+                  "yet."),
          "scene": tunnel_ops},
         {"kicker": "UNITED STATES",
-         "headline": "Fort Hood shooter executed",
-         "deck": ("Nidal Hasan dies by firing squad — the first US "
-                  "soldier executed in 65 years."),
+         "headline": "Fort Hood gunman put to death",
+         "deck": ("Nidal Hasan is put to death by firing squad — the "
+                  "first US soldier executed in 65 years."),
          "scene": court_ops},
         {"kicker": "PAKISTAN",
-         "headline": "Mine attack kills 8",
-         "deck": ("Gunmen hit Barrick's Reko Diq mine; an Australian "
-                  "and two South Africans among the dead."),
+         "headline": "Eight killed at copper mine",
+         "deck": ("Gunmen storm Barrick's Reko Diq mine; eight are "
+                  "killed, among them an Australian and two South "
+                  "Africans."),
          "scene": mine_ops},
     )
     for i, story in enumerate(stories):
@@ -416,7 +401,7 @@ def cards(cv):
         x1 = x0 + width
         cv.d.rectangle([x0, top, x1, bottom],
                        outline=cv.ink("edge"), width=2)
-        cv.run(story["scene"]((x0 + 2, top + 2, x1 - 2, top + 96)))
+        cv.run((x0 + 2, top + 2, x1 - 2, top + 96), story["scene"]())
         tx, tw = x0 + 11, width - 22
         kick_font = cv.fonts.get("label", 14)
         kick = story["kicker"]
@@ -436,7 +421,7 @@ def ticker(cv):
     top, bottom = 864, 952
     cv.d.rectangle([EDGE, top, SIDE - EDGE, bottom],
                    fill=cv.ink("band"))
-    cv.d.text((EDGE + 14, top + 8), "ALSO TODAY",
+    cv.d.text((EDGE + 14, top + 8), "ELSEWHERE TODAY",
               font=cv.fonts.get("label", 20), fill=cv.ink("ember2"))
     joined = "  ·  ".join(TICKER_ITEMS)
     cv.para(EDGE + 14, top + 34, joined, "plain", 18,

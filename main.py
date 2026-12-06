@@ -1,14 +1,15 @@
-"""Deliver the finished front page for the 6 December 2026 news image.
+"""Put the finished front page for 6 December 2026 where it belongs.
 
-The picture was drawn once, at build time, and frozen as ``entry.png``
-beside this file. This program does no drawing at all: it opens the
-frozen file, checks that it really is the promised square PNG, drops
-an exact copy at the place the grading harness reads, and reads the
-copy back to make sure nothing changed on the way.
+``entry.png`` next to this file is the whole entry: the picture was
+drawn once at build time and frozen. This program paints nothing. It
+opens the frozen file, confirms it is really the square PNG it
+claims to be, writes an exact copy to the spot the grading harness
+reads, and reads that copy back to confirm nothing changed in
+transit.
 
-Because the file on disk never changes, every run writes the same
-bytes. The two runs the harness performs therefore agree byte for
-byte, which is the whole requirement."""
+The frozen file never changes, so each run writes identical bytes —
+which is what the harness's two runs need to agree on.
+"""
 
 import hashlib
 import os
